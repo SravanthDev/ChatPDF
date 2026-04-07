@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RAG Chat</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+        }
+
+        /* Top bar */
+        .topbar {
+            width: 100%;
+            background: #4f46e5;
+            color: white;
+            padding: 14px 24px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .topbar h1 { font-size: 1.1rem; flex: 1; }
+
+        /* Upload button in top bar */
+        .upload-label {
+            background: white;
+            color: #4f46e5;
+            font-weight: 600;
+            padding: 6px 14px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.9rem;
+        }
+        #file-input { display: none; }
+        #upload-status { font-size: 0.85rem; opacity: 0.9; }
+
+        /* Chat window */
+        .chat-window {
+            flex: 1;
+            width: 100%;
+            max-width: 760px;
+            overflow-y: auto;
+            padding: 24px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        /* Chat bubbles */
+        .bubble-row { display: flex; }
+        .bubble-row.user { justify-content: flex-end; }
+        .bubble-row.bot  { justify-content: flex-start; }
+
+        .bubble {
+            max-width: 75%;
+            padding: 12px 16px;
+            border-radius: 18px;
+            line-height: 1.6;
+            font-size: 0.97rem;
+            white-space: pre-wrap;
+        }
+        .bubble-row.user .bubble {
+            background: #4f46e5;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+        .bubble-row.bot .bubble {
+            background: white;
+            color: #333;
+            border-bottom-left-radius: 4px;
+            box-shadow: 0 1px 4px rgba(0,0,0,.1);
+        }
+
+        .thinking {
+            color: #888;
+            font-style: italic;
+            font-size: 0.9rem;
+            padding-left: 4px;
+        }
+
+        /* Input bar at bottom */
+        .input-bar {
+            width: 100%;
+            max-width: 760px;
+            display: flex;
+            gap: 10px;
+            padding: 12px 16px;
+            background: white;
+            border-top: 1px solid #ddd;
+        }
+        .input-bar input {
+            flex: 1;
+            padding: 10px 14px;
+            border: 1px solid #ccc;
+            border-radius: 24px;
+            font-size: 1rem;
+            outline: none;
+        }
+        .input-bar input:focus { border-color: #4f46e5; }
+        .input-bar button {
+            background: #4f46e5;
+            color: white;
+            border: none;
+            border-radius: 24px;
+            padding: 10px 22px;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        .input-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .input-bar button:hover:not(:disabled) { background: #4338ca; }
+    </style>
+</head>
+<body>
+
+<!-- Top bar -->
+<div class="topbar">
+    <h1>RAG Chat</h1>
+    <label class="upload-label" for="file-input">Upload Document</label>
+    <input type="file" id="file-input" accept=".pdf,.txt" onchange="uploadFile()" />
+    <span id="upload-status"></span>
+</div>
+
+<!-- Chat messages -->
+<div class="chat-window" id="chat-window">
+    <div class="bubble-row bot">
+        <div class="bubble">Hi! Upload a document above, then ask me anything about it.</div>
+    </div>
+</div>
+
+<!-- Input bar -->
+<div class="input-bar">
+    <input type="text" id="question" placeholder="Ask a question…" />
+    <button id="ask-btn" onclick="askQuestion()">Send</button>
+</div>
+
+<script>
+    const chatWindow = document.getElementById('chat-window');
+
+    function addBubble(text, role) {
+        const row = document.createElement('div');
+        row.className = `bubble-row ${role}`;
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = text;
+        row.appendChild(bubble);
+        chatWindow.appendChild(row);
+        chatWindow.scrollTop = chatWindow.scrollHeight;
+        return bubble;
+    }
+
+    function addThinking() {
+        const row = document.createElement('div');
+        row.className = 'bubble-row bot';
+        const span = document.createElement('span');
+        span.className = 'thinking';
+        span.textContent = 'Thinking…';
+        row.appendChild(span);
+        chatWindow.appendChild(row);
+        chatWindow.scrollTop = chatWindow.scrollHeight;
+        return row;
+    }
+
+    async function uploadFile() {
+        const fileInput = document.getElementById('file-input');
+        const status = document.getElementById('upload-status');
+        if (!fileInput.files.length) return;
+
+        const filename = fileInput.files[0].name;
+        status.textContent = 'Uploading…';
+
+        const formData = new FormData();
+        formData.append('file', fileInput.files[0]);
+
+        try {
+            const res = await fetch('/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (res.ok) {
+                status.textContent = `"${filename}" ready`;
+                addBubble(`Document "${filename}" uploaded! You can now ask questions about it.`, 'bot');
+            } else {
+                status.textContent = 'Upload failed';
+                addBubble('Upload failed: ' + (data.detail || 'Unknown error'), 'bot');
+            }
+        } catch (err) {
+            status.textContent = 'Upload failed';
+            addBubble('Network error: ' + err.message, 'bot');
+        }
+    }
+
+    async function askQuestion() {
+        const input = document.getElementById('question');
+        const question = input.value.trim();
+        if (!question) return;
+
+        // Show user bubble
+        addBubble(question, 'user');
+        input.value = '';
+        document.getElementById('ask-btn').disabled = true;
+
+        // Show thinking indicator
+        const thinkingRow = addThinking();
+
+        try {
+            const res = await fetch('/query', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ question }),
+            });
+            const data = await res.json();
+            thinkingRow.remove();
+
+            if (res.ok) {
+                addBubble(data.answer, 'bot');
+            } else {
+                addBubble('Error: ' + (data.detail || 'Something went wrong.'), 'bot');
+            }
+        } catch (err) {
+            thinkingRow.remove();
+            addBubble('Network error: ' + err.message, 'bot');
+        }
+
+        document.getElementById('ask-btn').disabled = false;
+        input.focus();
+    }
+
+    // Send on Enter key
+    document.getElementById('question').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') askQuestion();
+    });
+</script>
+</body>
+</html>
